@@ -1,4 +1,7 @@
 import os
+import time
+from google.genai import types
+from google.genai.errors import ServerError, ClientError
 import json
 import re
 import html
@@ -69,15 +72,27 @@ def evaluate_target(notice_text: str, ch_data: dict) -> AssetAssessment:
         f"NOTICE TEXT:\n{notice_text}\n\n"
         f"COMPANIES HOUSE DATA:\n{json.dumps(ch_data)}"
     )
-    response = client.models.generate_content(
-        model="gemini-3.8-flash",
-        contents=prompt,
-        config={
-            "response_mime_type": "application/json",
-            "response_schema": AssetAssessment,
-        },
-    )
-    return AssetAssessment.model_validate_json(response.text)
+
+    last_error = None
+    for model_name in MODELS_TO_TRY:
+        for attempt in range(2):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=AssetAssessment,
+                        thinking_config=types.ThinkingConfig(thinking_level="low"),
+                    ),
+                )
+                return AssetAssessment.model_validate_json(response.text)
+            except (ServerError, ClientError) as e:
+                last_error = e
+                print(f"Model {model_name} busy/unavailable ({e}), retrying/falling back...")
+                time.sleep(3)
+
+    raise last_error
 
 
 def send_email_briefing(alerts: list[dict]):
