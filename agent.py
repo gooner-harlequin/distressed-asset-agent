@@ -2,6 +2,8 @@ import os
 import time
 from google.genai import types
 from google.genai.errors import ServerError, ClientError
+# Add gemini-3.8-flash first, with automatic fallback models if busy
+MODELS_TO_TRY = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"]
 import json
 import re
 import html
