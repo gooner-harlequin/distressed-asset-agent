@@ -3,10 +3,16 @@ name: Daily Distressed Asset Scan
 on:
   schedule:
     - cron: '30 7 * * 1-5'   # Runs Monday to Friday at 07:30 UTC
-  workflow_dispatch:          # Enables manual "Run workflow" button in GitHub UI
+  workflow_dispatch:
+    inputs:
+      test_mode:
+        description: 'Test Mode (Forces 1 email alert from any sector)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
-  contents: write             # Required so the action can update state/seen_notices.json
+  contents: write
 
 jobs:
   scan-and-report:
@@ -27,7 +33,9 @@ jobs:
         env:
           COMPANIES_HOUSE_API_KEY: ${{ secrets.COMPANIES_HOUSE_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          TEST_MODE: ${{ inputs.test_mode || 'false' }}
         run: python agent.py
 
       - name: Commit updated state
