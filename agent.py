@@ -6,6 +6,7 @@ import requests
 import feedparser
 from pydantic import BaseModel, Field
 from google import genai
+from google.genai import types
 
 # 1. Configuration & Secrets
 CH_API_KEY = os.environ["COMPANIES_HOUSE_API_KEY"]
@@ -77,10 +78,10 @@ def evaluate_target(notice_text: str, ch_data: dict) -> AssetAssessment:
     response = client.models.generate_content(
         model="gemini-2.5-flash",
         contents=prompt,
-        config={
-            "response_mime_type": "application/json",
-            "response_schema": AssetAssessment,
-        },
+        config=types.GenerateContentConfig(
+            response_mime_type="application/json",
+            response_schema=AssetAssessment,
+        ),
     )
     return AssetAssessment.model_validate_json(response.text)
 
@@ -99,4 +100,4 @@ def send_email_briefing(alerts: list[dict]):
                 <p style="margin: 4px 0 12px 0;">
                     <a href="{html.escape(item['link'])}" style="color: #2563eb;">View Official Gazette Notice →</a>
                 </p>
-                <div style="background-color: #f8fafc; border-left: 4px solid #3b82f6; padding: 12px; white-space: pre-wrap; font-size: 13px; color: #3341
+                <div style="background-color: #f8fafc; border-left: 4px solid #3b82f6; padding: 12px; white-space: pre-wrap; font-size: 13px
