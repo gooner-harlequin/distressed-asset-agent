@@ -5,7 +5,7 @@ import time
 import html
 from datetime import datetime, timezone
 import requests
-import feedparser
+from curl_cffi import requests as cffi_requests
 from pydantic import BaseModel, Field
 from google import genai
 from google.genai import types
@@ -21,24 +21,24 @@ STATE_FILE = "state/seen_notices.json"
 DASHBOARD_DATA_FILE = "docs/assets.json"
 MODELS_TO_TRY = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"]
 
-# 3-Tier Gazette Insolvency Feeds (Ordered by priority)
+# 3-Tier Gazette Insolvency JSON Feeds (using official 2-digit categorycode & 4-digit noticetype)
 GAZETTE_FEEDS = [
     {
         "tier": "admin",
         "name": "Administration Appointment",
-        "url": "https://www.thegazette.co.uk/insolvency/notice/data.feed?categorycode=G405010101&results-page-size=50",
+        "url": "https://www.thegazette.co.uk/insolvency/notice/data.json?noticetype=2410&results-page-size=50",
         "priority_rank": 3,
     },
     {
         "tier": "petition",
         "name": "Winding-Up Petition",
-        "url": "https://www.thegazette.co.uk/insolvency/notice/data.feed?categorycode=G405010301&results-page-size=50",
+        "url": "https://www.thegazette.co.uk/insolvency/notice/data.json?noticetype=2450&results-page-size=50",
         "priority_rank": 2,
     },
     {
         "tier": "general",
         "name": "General Corporate Insolvency",
-        "url": "https://www.thegazette.co.uk/insolvency/notice/data.feed?categorycode=G405010002&results-page-size=50",
+        "url": "https://www.thegazette.co.uk/insolvency/notice/data.json?categorycode=24&results-page-size=50",
         "priority_rank": 1,
     },
 ]
@@ -90,26 +90,46 @@ def save_json(path: str, data):
 def fetch_all_gazette_notices() -> list[dict]:
     combined = []
     seen_in_batch = set()
-    headers = {"User-Agent": "Mozilla/5.0 (compatible; DistressedAssetRadar/1.0)"}
 
     for feed_cfg in GAZETTE_FEEDS:
-        resp = requests.get(feed_cfg["url"], headers=headers, timeout=20)
-        entries = feedparser.parse(resp.content).entries
-        print(f"Fetched {len(entries)} entries from {feed_cfg['name']} feed.")
-        for entry in entries:
-            notice_id = entry.get("id", entry.get("link"))
-            if notice_id in seen_in_batch:
-                continue
-            seen_in_batch.add(notice_id)
-            combined.append(
-                {
-                    "entry": entry,
-                    "notice_id": notice_id,
-                    "tier": feed_cfg["tier"],
-                    "feed_label": feed_cfg["name"],
-                    "priority_rank": feed_cfg["priority_rank"],
-                }
+        try:
+            resp = cffi_requests.get(
+                feed_cfg["url"],
+                impersonate="chrome",
+                headers={"Accept": "application/json"},
+                timeout=25,
             )
+            print(f"[{feed_cfg['name']}] HTTP {resp.status_code}")
+            if resp.status_code != 200:
+                print(f"Response snippet: {resp.text[:250]}")
+                continue
+
+            data = resp.json()
+            entries = data.get("entry", [])
+            if isinstance(entries, dict):
+                entries = [entries]
+
+            print(f"Fetched {len(entries)} entries from {feed_cfg['name']} feed.")
+
+            for entry in entries:
+                notice_id = entry.get("id") or entry.get("link", [{}])[0].get("@href", "")
+                if not notice_id or notice_id in seen_in_batch:
+                    continue
+                seen_in_batch.add(notice_id)
+                combined.append(
+                    {
+                        "entry": entry,
+                        "notice_id": notice_id,
+                        "tier": feed_cfg["tier"],
+                        "feed_label": feed_cfg["name"],
+                        "priority_rank": feed_cfg["priority_rank"],
+                    }
+                )
+        except Exception as e:
+            print(f"Error fetching {feed_cfg['name']}: {e}")
+
+        time.sleep(1.2)
+
     return combined
 
 
@@ -251,6 +271,37 @@ def send_email_briefing(alerts: list[dict]):
     resp.raise_for_status()
 
 
+def extract_notice_details(entry: dict) -> tuple[str, str, str]:
+    title = entry.get("title", "")
+    content = entry.get("content", "")
+    if isinstance(content, dict):
+        content = content.get("#text", "")
+    summary_text = f"{title}\n{re.sub(r'<[^>]+>', ' ', str(content))}"
+
+    # Extract link
+    link = ""
+    links = entry.get("link", [])
+    if isinstance(links, list):
+        for l in links:
+            if isinstance(l, dict) and l.get("@rel") == "alternate":
+                link = l.get("@href", "")
+                break
+        if not link and links and isinstance(links[0], dict):
+            link = links[0].get("@href", "")
+    elif isinstance(links, dict):
+        link = links.get("@href", "")
+
+    # Extract company number from Gazette JSON field or fallback regex
+    raw_co_num = entry.get("f:company-number") or entry.get("company-number") or ""
+    if isinstance(raw_co_num, dict):
+        raw_co_num = raw_co_num.get("#text", "")
+    if not raw_co_num:
+        match = re.search(r"\b([0-9]{6,8}|[A-Z]{2}[0-9]{6})\b", summary_text)
+        raw_co_num = match.group(1) if match else ""
+
+    return str(raw_co_num), summary_text, link
+
+
 def run():
     test_mode = os.environ.get("TEST_MODE", "false").lower() == "true"
     seen = set(load_json(STATE_FILE, []))
@@ -272,16 +323,13 @@ def run():
         if not test_mode:
             seen.add(notice_id)
 
-        summary_text = f"{entry.get('title', '')}\n{entry.get('summary', '')}"
-
-        # Extract UK Company Number
-        match = re.search(r"\b([0-9]{6,8}|[A-Z]{2}[0-9]{6})\b", summary_text)
-        if not match:
+        raw_co_num, summary_text, link = extract_notice_details(entry)
+        if not raw_co_num:
             continue
 
-        company_number = normalize_company_number(match.group(1))
+        company_number = normalize_company_number(raw_co_num)
         ch_profile = get_company_profile(company_number)
-        company_name = ch_profile.get("company_name", "Unknown Entity")
+        company_name = ch_profile.get("company_name") or entry.get("title", "Unknown Entity")
         ch_meta = format_ch_metadata(ch_profile)
 
         print(f"Evaluating [{item['feed_label']}] {company_name} ({company_number})...")
@@ -307,15 +355,13 @@ def run():
             "viable": assessment.is_viable_opportunity,
             "summary": assessment.asset_summary,
             "administrator": assessment.administrator_firm,
-            "link": entry.get("link", ""),
+            "link": link or notice_id,
             "draft_eoi": assessment.draft_eoi_email,
         }
 
-        # Save all evaluated records to the dashboard feed
         dashboard_records = [r for r in dashboard_records if r.get("id") != notice_id]
         dashboard_records.insert(0, record)
 
-        # Alert thresholds: Admin >= 6, Winding-Up Petition >= 7, General >= 7
         threshold = 6 if tier == "admin" else 7
         if test_mode or (assessment.is_viable_opportunity and assessment.fit_score >= threshold):
             email_alerts.append(record)
