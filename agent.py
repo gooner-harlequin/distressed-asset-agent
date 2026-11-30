@@ -273,4 +273,69 @@ def run():
         summary_text = f"{entry.get('title', '')}\n{entry.get('summary', '')}"
 
         # Extract UK Company Number
-        match = re.search(r"\b([0-9]{6,8}
+        match = re.search(r"\b([0-9]{6,8}|[A-Z]{2}[0-9]{6})\b", summary_text)
+        if not match:
+            continue
+
+        company_number = normalize_company_number(match.group(1))
+        ch_profile = get_company_profile(company_number)
+        company_name = ch_profile.get("company_name", "Unknown Entity")
+        ch_meta = format_ch_metadata(ch_profile)
+
+        print(f"Evaluating [{item['feed_label']}] {company_name} ({company_number})...")
+        assessment = evaluate_target(summary_text, ch_profile, tier)
+
+        record = {
+            "id": notice_id,
+            "date": today_str,
+            "tier": tier,
+            "priority_rank": item["priority_rank"],
+            "is_priority_admin": tier == "admin",
+            "feed_label": item["feed_label"],
+            "deal_type": assessment.deal_type,
+            "company_name": company_name,
+            "company_number": company_number,
+            "ch_status": ch_meta["status"],
+            "incorporated": ch_meta["incorporated"],
+            "location": ch_meta["location"],
+            "last_accounts": ch_meta["last_accounts"],
+            "sector": assessment.sector,
+            "asset_classes": assessment.asset_classes,
+            "score": assessment.fit_score,
+            "viable": assessment.is_viable_opportunity,
+            "summary": assessment.asset_summary,
+            "administrator": assessment.administrator_firm,
+            "link": entry.get("link", ""),
+            "draft_eoi": assessment.draft_eoi_email,
+        }
+
+        if test_mode or assessment.is_viable_opportunity:
+            dashboard_records = [r for r in dashboard_records if r.get("id") != notice_id]
+            dashboard_records.insert(0, record)
+
+        # Alert thresholds: Admin >= 6, Winding-Up Petition >= 7, General >= 7
+        threshold = 6 if tier == "admin" else 7
+        if test_mode or (assessment.is_viable_opportunity and assessment.fit_score >= threshold):
+            email_alerts.append(record)
+            if test_mode:
+                break
+
+        time.sleep(1.5)
+
+    if email_alerts:
+        print(f"Sending email briefing for {len(email_alerts)} target(s)...")
+        send_email_briefing(email_alerts)
+        print("Email sent successfully.")
+
+    dashboard_records.sort(
+        key=lambda r: (r.get("date", ""), r.get("priority_rank", 1), r.get("score", 0)),
+        reverse=True,
+    )
+    save_json(DASHBOARD_DATA_FILE, dashboard_records[:500])
+
+    if not test_mode:
+        save_json(STATE_FILE, list(seen)[-5000:])
+
+
+if __name__ == "__main__":
+    run()
