@@ -62,10 +62,17 @@ def save_json(path: str, data):
         json.dump(data, f, indent=2)
 
 
-def fetch_gazette_notices():
-    # Official Gazette Corporate Insolvency feed (Administrations, Liquidations, Winding-Up Petitions)
-    feed_url = "https://www.thegazette.co.uk/insolvency/notice/data.feed?categorycode=G405010002"
+def fetch_gazette_notices(page_size: int = 50):
+    # Official Gazette Corporate Insolvency feed expanded to 50 notices per run
+    feed_url = f"https://www.thegazette.co.uk/insolvency/notice/data.feed?categorycode=G405010002&results-page-size={page_size}"
     return feedparser.parse(feed_url).entries
+
+
+def normalize_company_number(raw_num: str) -> str:
+    raw_num = raw_num.strip().upper()
+    if raw_num.isdigit():
+        return raw_num.zfill(8)
+    return raw_num
 
 
 def get_company_profile(company_number: str) -> dict:
@@ -74,9 +81,30 @@ def get_company_profile(company_number: str) -> dict:
     return resp.json() if resp.status_code == 200 else {}
 
 
+def format_ch_metadata(ch_profile: dict) -> dict:
+    status = ch_profile.get("company_status", "unknown").replace("-", " ").title()
+    incorporated = ch_profile.get("date_of_creation", "Unknown")
+    address = ch_profile.get("registered_office_address", {})
+    locality = address.get("locality") or address.get("region") or address.get("postal_code") or "UK"
+
+    last_accounts = ch_profile.get("accounts", {}).get("last_accounts", {})
+    acc_date = last_accounts.get("period_end_on") or last_accounts.get("made_up_to") or "None filed"
+    acc_type = (last_accounts.get("type") or "").replace("-", " ")
+
+    accounts_summary = f"{acc_date} ({acc_type})" if acc_type and acc_date != "None filed" else acc_date
+
+    return {
+        "status": status,
+        "incorporated": incorporated,
+        "location": locality,
+        "last_accounts": accounts_summary,
+    }
+
+
 def evaluate_target(notice_text: str, ch_data: dict) -> AssetAssessment:
     prompt = (
         "Analyze this UK insolvency notice and Companies House profile for distressed M&A or asset acquisition potential across ANY UK industry.\n"
+        "Factor in company age (incorporation date), last filed accounts type (e.g., full/medium/small vs dormant/micro), and notice type.\n"
         "Evaluate whether there are valuable recoverable assets (customer contracts, intellectual property, software, brand equity, plant & machinery, stock, or going-concern operations) versus a dormant/zero-asset shell.\n\n"
         f"NOTICE TEXT:\n{notice_text}\n\n"
         f"COMPANIES HOUSE DATA:\n{json.dumps(ch_data)}"
@@ -111,7 +139,8 @@ def send_email_briefing(alerts: list[dict]):
         card = (
             '<div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 20px; font-family: Arial, sans-serif;">'
             f'<h2 style="margin: 0 0 6px 0; color: #0f172a;">🚨 {html.escape(item["company_name"])} ({html.escape(item["company_number"])}) — Score: {item["score"]}/10</h2>'
-            f'<p style="margin: 0 0 8px 0; font-size: 13px; color: #2563eb;"><strong>Sector:</strong> {html.escape(item["sector"])} &nbsp;|&nbsp; <strong>Assets:</strong> {html.escape(tags)}</p>'
+            f'<p style="margin: 0 0 6px 0; font-size: 13px; color: #2563eb;"><strong>Sector:</strong> {html.escape(item["sector"])} &nbsp;|&nbsp; <strong>Assets:</strong> {html.escape(tags)}</p>'
+            f'<p style="margin: 0 0 10px 0; font-size: 12px; color: #475569;"><strong>Status:</strong> {html.escape(item["ch_status"])} &bull; <strong>Inc:</strong> {html.escape(item["incorporated"])} &bull; <strong>Loc:</strong> {html.escape(item["location"])} &bull; <strong>Last Accounts:</strong> {html.escape(item["last_accounts"])}</p>'
             f'<p style="margin: 4px 0;"><strong>Summary:</strong> {html.escape(item["summary"])}</p>'
             f'<p style="margin: 4px 0;"><strong>Administrator:</strong> {html.escape(item["administrator"])}</p>'
             f'<p style="margin: 4px 0 12px 0;"><a href="{html.escape(item["link"])}" style="color: #2563eb;">View Official Gazette Notice →</a></p>'
@@ -150,7 +179,7 @@ def run():
     test_mode = os.environ.get("TEST_MODE", "false").lower() == "true"
     seen = set(load_json(STATE_FILE, []))
     dashboard_records = load_json(DASHBOARD_DATA_FILE, [])
-    entries = fetch_gazette_notices()
+    entries = fetch_gazette_notices(page_size=50)
     email_alerts = []
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
@@ -166,14 +195,15 @@ def run():
 
         summary_text = f"{entry.get('title', '')}\n{entry.get('summary', '')}"
 
-        # Extract 8-character UK Company Number
-        match = re.search(r"\b([0-9]{8}|[A-Z]{2}[0-9]{6})\b", summary_text)
+        # Extract UK Company Number (6-8 digits or 2-letter prefix + 6 digits)
+        match = re.search(r"\b([0-9]{6,8}|[A-Z]{2}[0-9]{6})\b", summary_text)
         if not match:
             continue
 
-        company_number = match.group(1)
+        company_number = normalize_company_number(match.group(1))
         ch_profile = get_company_profile(company_number)
         company_name = ch_profile.get("company_name", "Unknown Entity")
+        ch_meta = format_ch_metadata(ch_profile)
 
         print(f"Evaluating {company_name} ({company_number})...")
         assessment = evaluate_target(summary_text, ch_profile)
@@ -183,6 +213,10 @@ def run():
             "date": today_str,
             "company_name": company_name,
             "company_number": company_number,
+            "ch_status": ch_meta["status"],
+            "incorporated": ch_meta["incorporated"],
+            "location": ch_meta["location"],
+            "last_accounts": ch_meta["last_accounts"],
             "sector": assessment.sector,
             "asset_classes": assessment.asset_classes,
             "score": assessment.fit_score,
@@ -204,13 +238,16 @@ def run():
             if test_mode:
                 break
 
+        # Brief pause to stay well inside free-tier RPM limits across 50 notices
+        time.sleep(1.5)
+
     if email_alerts:
         print(f"Sending email briefing for {len(email_alerts)} target(s)...")
         send_email_briefing(email_alerts)
         print("Email sent successfully.")
 
-    # Keep the latest 250 assets in the dashboard feed
-    save_json(DASHBOARD_DATA_FILE, dashboard_records[:250])
+    # Keep the latest 500 assets in the dashboard feed
+    save_json(DASHBOARD_DATA_FILE, dashboard_records[:500])
 
     if not test_mode:
         save_json(STATE_FILE, list(seen)[-5000:])
