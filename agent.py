@@ -19,8 +19,6 @@ RESEND_API_KEY = os.environ["RESEND_API_KEY"]
 ALERT_EMAIL = os.environ["ALERT_EMAIL"]
 STATE_FILE = "state/seen_notices.json"
 
-# Target SIC codes (Telecoms, IT Consultancy, Software, Data/Hosting)
-TARGET_SIC_PREFIXES = ("61", "62", "63")
 
 client = genai.Client(api_key=GEMINI_API_KEY)
 
