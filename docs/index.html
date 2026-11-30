@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UK Distressed Asset Radar</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <div class="max-w-6xl mx-auto px-4 py-8">
+    <!-- Header -->
+    <div class="flex flex-col md:flex-row md:items-center md:justify-between border-b border-slate-800 pb-6 mb-6 gap-4">
+      <div>
+        <h1 class="text-2xl md:text-3xl font-bold tracking-tight text-white">UK Distressed Asset Radar</h1>
+        <p class="text-slate-400 text-sm mt-1">Automated daily intelligence from The Gazette &amp; Companies House</p>
+      </div>
+      <div class="flex gap-3 text-sm">
+        <div class="bg-slate-900 border border-slate-800 rounded-lg px-4 py-2">
+          <span class="text-slate-400">Tracked Assets:</span>
+          <span id="stat-total" class="font-bold text-white ml-1">0</span>
+        </div>
+        <div class="bg-slate-900 border border-slate-800 rounded-lg px-4 py-2">
+          <span class="text-slate-400">High Priority (7+):</span>
+          <span id="stat-high" class="font-bold text-emerald-400 ml-1">0</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Filters -->
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-6">
+      <input id="search-input" type="text" placeholder="Search company, asset, or administrator..."
+        class="md:col-span-2 bg-slate-900 border border-slate-800 rounded-lg px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500" />
+      <select id="sector-filter"
+        class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
+        <option value="">All Sectors</option>
+      </select>
+      <select id="score-filter"
+        class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
+        <option value="0">All Scores (1–10)</option>
+        <option value="7">High Priority (7+)</option>
+        <option value="8">Top Tier (8+)</option>
+      </select>
+    </div>
+
+    <!-- Asset Cards Grid -->
+    <div id="cards-container" class="grid grid-cols-1 md:grid-cols-2 gap-5"></div>
+    <div id="empty-state" class="hidden text-center py-16 text-slate-500">
+      No distressed assets match your current filters.
+    </div>
+  </div>
+
+  <!-- EOI Modal -->
+  <div id="eoi-modal" class="hidden fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50">
+    <div class="bg-slate-900 border border-slate-700 rounded-xl max-w-xl w-full p-6 shadow-2xl">
+      <div class="flex justify-between items-center mb-3">
+        <h3 id="modal-title" class="font-bold text-lg text-white">Draft Expression of Interest</h3>
+        <button onclick="closeModal()" class="text-slate-400 hover:text-white text-xl">&times;</button>
+      </div>
+      <textarea id="modal-body" rows="10"
+        class="w-full bg-slate-950 border border-slate-800 rounded-lg p-3 text-sm text-slate-200 font-mono focus:outline-none"></textarea>
+      <div class="flex justify-end gap-3 mt-4">
+        <button onclick="closeModal()" class="px-4 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 text-slate-300">Close</button>
+        <button id="copy-btn" onclick="copyEoi()" class="px-4 py-2 rounded-lg text-sm bg-blue-600 hover:bg-blue-500 text-white font-medium">Copy Email Text</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let allAssets = [];
+
+    async function loadAssets() {
+      try {
+        const res = await fetch('./assets.json?t=' + Date.now());
+        allAssets = await res.json();
+      } catch (e) {
+        allAssets = [];
+      }
+      populateSectors();
+      render();
+    }
+
+    function populateSectors() {
+      const select = document.getElementById('sector-filter');
+      const sectors = [...new Set(allAssets.map(a => a.sector).filter(Boolean))].sort();
+      sectors.forEach(sec => {
+        const opt = document.createElement('option');
+        opt.value = sec;
+        opt.textContent = sec;
+        select.appendChild(opt);
+      });
+    }
+
+    function scoreBadge(score) {
+      if (score >= 8) return 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
+      if (score >= 6) return 'bg-amber-500/15 text-amber-400 border-amber-500/30';
+      return 'bg-slate-800 text-slate-400 border-slate-700';
+    }
+
+    function render() {
+      const query = document.getElementById('search-input').value.toLowerCase();
+      const sector = document.getElementById('sector-filter').value;
+      const minScore = parseInt(document.getElementById('score-filter').value, 10);
+
+      document.getElementById('stat-total').textContent = allAssets.length;
+      document.getElementById('stat-high').textContent = allAssets.filter(a => a.score >= 7).length;
+
+      const filtered = allAssets.filter(a => {
+        if (sector && a.sector !== sector) return false;
+        if (a.score < minScore) return false;
+        if (query) {
+          const hay = `${a.company_name} ${a.company_number} ${a.sector} ${a.summary} ${a.administrator} ${(a.asset_classes || []).join(' ')}`.toLowerCase();
+          if (!hay.includes(query)) return false;
+        }
+        return true;
+      });
+
+      const container = document.getElementById('cards-container');
+      const empty = document.getElementById('empty-state');
+      container.innerHTML = '';
+
+      if (!filtered.length) {
+        empty.classList.remove('hidden');
+        return;
+      }
+      empty.classList.add('hidden');
+
+      filtered.forEach((item, idx) => {
+        const tags = (item.asset_classes || [])
+          .map(t => `<span class="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded">${escapeHtml(t)}</span>`)
+          .join('');
+
+        const card = document.createElement('div');
+        card.className = 'bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col justify-between hover:border-slate-700 transition';
+        card.innerHTML = `
+          <div>
+            <div class="flex justify-between items-start gap-3 mb-2">
+              <div>
+                <span class="text-xs font-medium text-blue-400 uppercase tracking-wider">${escapeHtml(item.sector || 'General')}</span>
+                <h2 class="text-lg font-bold text-white leading-snug mt-0.5">${escapeHtml(item.company_name)}</h2>
+                <p class="text-xs text-slate-500">Co. #${escapeHtml(item.company_number)} &bull; Listed ${escapeHtml(item.date)}</p>
+              </div>
+              <span class="shrink-0 text-xs font-bold px-2.5 py-1 rounded-full border ${scoreBadge(item.score)}">
+                Score ${item.score}/10
+              </span>
+            </div>
+            <div class="flex flex-wrap gap-1.5 my-3">${tags}</div>
+            <p class="text-sm text-slate-300 leading-relaxed mb-3">${escapeHtml(item.summary)}</p>
+            <p class="text-xs text-slate-400"><strong class="text-slate-300">Administrator:</strong> ${escapeHtml(item.administrator || 'See notice')}</p>
+          </div>
+          <div class="flex items-center justify-between border-t border-slate-800 pt-3 mt-4 text-xs">
+            <a href="${escapeHtml(item.link)}" target="_blank" rel="noopener" class="text-blue-400 hover:underline">Gazette Notice &rarr;</a>
+            <a href="https://find-and-update.company-information.service.gov.uk/company/${encodeURIComponent(item.company_number)}" target="_blank" rel="noopener" class="text-slate-400 hover:text-white">Companies House &rarr;</a>
+            <button onclick="openModal(${idx})" class="bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30 px-3 py-1.5 rounded-lg font-medium">Draft EOI</button>
+          </div>
+        `;
+        card.dataset.eoi = item.draft_eoi || '';
+        card.dataset.name = item.company_name || '';
+        container.appendChild(card);
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    function openModal(idx) {
+      const cards = document.getElementById('cards-container').children;
+      document.getElementById('modal-title').textContent = 'Draft EOI — ' + cards[idx].dataset.name;
+      document.getElementById('modal-body').value = cards[idx].dataset.eoi;
+      document.getElementById('eoi-modal').classList.remove('hidden');
+    }
+
+    function closeModal() {
+      document.getElementById('eoi-modal').classList.add('hidden');
+    }
+
+    function copyEoi() {
+      const text = document.getElementById('modal-body').value;
+      navigator.clipboard.writeText(text);
+      const btn = document.getElementById('copy-btn');
+      btn.textContent = 'Copied!';
+      setTimeout(() => btn.textContent = 'Copy Email Text', 1500);
+    }
+
+    document.getElementById('search-input').addEventListener('input', render);
+    document.getElementById('sector-filter').addEventListener('change', render);
+    document.getElementById('score-filter').addEventListener('change', render);
+    loadAssets();
+  </script>
+</body>
+</html>
