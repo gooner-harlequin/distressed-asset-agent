@@ -4,12 +4,6 @@ on:
   schedule:
     - cron: '30 7 * * 1-5'
   workflow_dispatch:
-    inputs:
-      test_mode:
-        description: 'Test Mode (Forces 1 email alert from any sector)'
-        required: false
-        default: false
-        type: boolean
 
 permissions:
   contents: write
@@ -18,28 +12,18 @@ jobs:
   scan-and-report:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-
-      - name: Install dependencies
-        run: pip install -r requirements.txt
-
-      - name: Run Distressed Asset Agent
-        env:
+      - run: pip install -r requirements.txt
+      - env:
           COMPANIES_HOUSE_API_KEY: ${{ secrets.COMPANIES_HOUSE_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
-          TEST_MODE: ${{ inputs.test_mode || 'false' }}
         run: python agent.py
-
-      - name: Commit updated state and dashboard data
-        run: |
+      - run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
           git add state/seen_notices.json docs/assets.json
