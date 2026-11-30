@@ -273,19 +273,4 @@ def run():
         summary_text = f"{entry.get('title', '')}\n{entry.get('summary', '')}"
 
         # Extract UK Company Number
-        match = re.search(r"\b([0-9]{6,8}|[A-Z]{2}[0-9]{6})\b", summary_text)
-        if not match:
-            continue
-
-        company_number = normalize_company_number(match.group(1))
-        ch_profile = get_company_profile(company_number)
-        company_name = ch_profile.get("company_name", "Unknown Entity")
-        ch_meta = format_ch_metadata(ch_profile)
-
-        print(f"Evaluating [{item['feed_label']}] {company_name} ({company_number})...")
-        assessment = evaluate_target(summary_text, ch_profile, tier)
-
-        record = {
-            "id": notice_id,
-            "date": today_str,
-            "tier": tier,
+        match = re.search(r"\b([0-9]{6,8}
