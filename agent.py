@@ -1,11 +1,9 @@
 import os
 import json
-import re
 import time
 import html
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import requests
-from curl_cffi import requests as cffi_requests
 from pydantic import BaseModel, Field
 from google import genai
 from google.genai import types
@@ -21,28 +19,6 @@ STATE_FILE = "state/seen_notices.json"
 DASHBOARD_DATA_FILE = "docs/assets.json"
 MODELS_TO_TRY = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"]
 
-# 3-Tier Gazette Insolvency JSON Feeds (using official 2-digit categorycode & 4-digit noticetype)
-GAZETTE_FEEDS = [
-    {
-        "tier": "admin",
-        "name": "Administration Appointment",
-        "url": "https://www.thegazette.co.uk/insolvency/notice/data.json?noticetype=2410&results-page-size=50",
-        "priority_rank": 3,
-    },
-    {
-        "tier": "petition",
-        "name": "Winding-Up Petition",
-        "url": "https://www.thegazette.co.uk/insolvency/notice/data.json?noticetype=2450&results-page-size=50",
-        "priority_rank": 2,
-    },
-    {
-        "tier": "general",
-        "name": "General Corporate Insolvency",
-        "url": "https://www.thegazette.co.uk/insolvency/notice/data.json?categorycode=24&results-page-size=50",
-        "priority_rank": 1,
-    },
-]
-
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 
@@ -55,22 +31,22 @@ class AssetAssessment(BaseModel):
         description="Classify as 'Pre-Pack / Going Concern', 'Early Rescue / Director Approach', 'Accelerated M&A', 'IP & Customer Book', 'Tangible Assets / Stock', or 'Liquidation / Shell'."
     )
     sector: str = Field(
-        description="Clean 2-3 word industry label (e.g., Telecoms & MSP, SaaS & IT, Manufacturing, Logistics, Hospitality, Construction, E-Commerce)."
+        description="Clean 2-3 word industry label based on SIC codes and company name (e.g., Telecoms & MSP, SaaS & IT, Manufacturing, Logistics, Hospitality, Construction, E-Commerce)."
     )
     asset_classes: list[str] = Field(
         description="List 1-4 likely distressed assets (e.g., Customer Book, Brand & IP, Plant & Machinery, Inventory, Property Lease)."
     )
     fit_score: int = Field(
-        description="Score from 1 to 10 based on commercial value and recoverability."
+        description="Score from 1 to 10 based on commercial value, company age, and recoverability."
     )
     asset_summary: str = Field(
-        description="Concise 2-sentence summary of what the business does, the petitioning creditor or insolvency event, and key recoverable assets."
+        description="Concise 2-sentence summary of what the business does, its insolvency status, and key recoverable assets."
     )
     administrator_firm: str = Field(
-        description="For Administrations/Liquidations: Insolvency Practitioner firm & contact. For Winding-Up Petitions: Petitioner name, petitioner's solicitors, and court hearing date if listed."
+        description="Appointed Administrator/Liquidator firm or practitioner details extracted from the filing history or insolvency record."
     )
     draft_eoi_email: str = Field(
-        description="For Administrations: urgent EOI to the IP requesting NDA/IM. For Winding-Up Petitions: discreet, constructive principal-to-director outreach offering rapid rescue capital or accelerated trade acquisition ahead of the court hearing."
+        description="Short, urgent Expression of Interest email to the Administrator/Liquidator requesting the NDA and Information Memorandum."
     )
 
 
@@ -87,63 +63,66 @@ def save_json(path: str, data):
         json.dump(data, f, indent=2)
 
 
-def fetch_all_gazette_notices() -> list[dict]:
+def fetch_distressed_companies() -> list[dict]:
+    """
+    Queries the official Companies House Advanced Search API directly for:
+    1. Companies in Administration (highest priority going-concern / pre-pack deals)
+    2. Companies in Liquidation (asset & IP carve-outs)
+    """
     combined = []
-    seen_in_batch = set()
+    seen_numbers = set()
 
-    for feed_cfg in GAZETTE_FEEDS:
-        try:
-            resp = cffi_requests.get(
-                feed_cfg["url"],
-                impersonate="chrome",
-                headers={"Accept": "application/json"},
-                timeout=25,
-            )
-            print(f"[{feed_cfg['name']}] HTTP {resp.status_code}")
-            if resp.status_code != 200:
-                print(f"Response snippet: {resp.text[:250]}")
+    queries = [
+        {"tier": "admin", "label": "Administration", "status": "administration", "priority_rank": 3, "size": 40},
+        {"tier": "general", "label": "Liquidation", "status": "liquidation", "priority_rank": 2, "size": 40},
+    ]
+
+    for q in queries:
+        url = "https://api.company-information.service.gov.uk/advanced-search/companies"
+        params = {
+            "company_status": q["status"],
+            "size": q["size"],
+        }
+        resp = requests.get(url, auth=(CH_API_KEY, ""), params=params, timeout=20)
+        print(f"[Companies House {q['label']}] HTTP {resp.status_code}")
+        if resp.status_code != 200:
+            print(f"CH API Error: {resp.text[:300]}")
+            continue
+
+        items = resp.json().get("items", [])
+        print(f"Fetched {len(items)} companies in {q['label']}.")
+
+        for item in items:
+            co_num = item.get("company_number")
+            if not co_num or co_num in seen_numbers:
                 continue
-
-            data = resp.json()
-            entries = data.get("entry", [])
-            if isinstance(entries, dict):
-                entries = [entries]
-
-            print(f"Fetched {len(entries)} entries from {feed_cfg['name']} feed.")
-
-            for entry in entries:
-                notice_id = entry.get("id") or entry.get("link", [{}])[0].get("@href", "")
-                if not notice_id or notice_id in seen_in_batch:
-                    continue
-                seen_in_batch.add(notice_id)
-                combined.append(
-                    {
-                        "entry": entry,
-                        "notice_id": notice_id,
-                        "tier": feed_cfg["tier"],
-                        "feed_label": feed_cfg["name"],
-                        "priority_rank": feed_cfg["priority_rank"],
-                    }
-                )
-        except Exception as e:
-            print(f"Error fetching {feed_cfg['name']}: {e}")
-
-        time.sleep(1.2)
+            seen_numbers.add(co_num)
+            combined.append(
+                {
+                    "search_item": item,
+                    "company_number": co_num,
+                    "tier": q["tier"],
+                    "feed_label": q["label"],
+                    "priority_rank": q["priority_rank"],
+                }
+            )
 
     return combined
 
 
-def normalize_company_number(raw_num: str) -> str:
-    raw_num = raw_num.strip().upper()
-    if raw_num.isdigit():
-        return raw_num.zfill(8)
-    return raw_num
+def get_company_full_context(company_number: str) -> tuple[dict, list[dict]]:
+    base = f"https://api.company-information.service.gov.uk/company/{company_number}"
+    profile_resp = requests.get(base, auth=(CH_API_KEY, ""), timeout=15)
+    profile = profile_resp.json() if profile_resp.status_code == 200 else {}
 
-
-def get_company_profile(company_number: str) -> dict:
-    url = f"https://api.company-information.service.gov.uk/company/{company_number}"
-    resp = requests.get(url, auth=(CH_API_KEY, ""))
-    return resp.json() if resp.status_code == 200 else {}
+    filings_resp = requests.get(
+        f"{base}/filing-history",
+        auth=(CH_API_KEY, ""),
+        params={"category": "insolvency", "items_per_page": 5},
+        timeout=15,
+    )
+    filings = filings_resp.json().get("items", []) if filings_resp.status_code == 200 else []
+    return profile, filings
 
 
 def format_ch_metadata(ch_profile: dict) -> dict:
@@ -166,26 +145,29 @@ def format_ch_metadata(ch_profile: dict) -> dict:
     }
 
 
-def evaluate_target(notice_text: str, ch_data: dict, tier: str) -> AssetAssessment:
-    if tier == "admin":
-        tier_context = (
-            "NOTICE TIER: Formal Appointment of Administrators. Prioritize going-concern, pre-pack, and accelerated M&A value. Draft an urgent EOI to the appointed Administrator requesting the NDA and IM.\n"
-        )
-    elif tier == "petition":
-        tier_context = (
-            "NOTICE TIER: Winding-Up Petition (Early Warning — 2 to 6 weeks pre-administration). Note the petitioning creditor (e.g., HMRC vs trade creditor) and hearing date. Because no administrator is appointed yet, draft a discreet, constructive direct outreach message to the company's Directors offering rapid turnaround support or an accelerated solvent/pre-insolvency acquisition ahead of the court hearing.\n"
-        )
-    else:
-        tier_context = (
-            "NOTICE TIER: General Corporate Insolvency (likely CVL or liquidation). Check carefully whether transferable IP, customer contracts, or plant/machinery remain.\n"
-        )
+def evaluate_target(ch_profile: dict, filings: list[dict], tier: str) -> AssetAssessment:
+    filings_summary = [
+        {
+            "date": f.get("date"),
+            "type": f.get("type"),
+            "description": f.get("description"),
+            "description_values": f.get("description_values"),
+        }
+        for f in filings
+    ]
+
+    tier_context = (
+        "PRIORITY TARGET: Company is in formal Administration. Prioritize going-concern, pre-pack, and accelerated M&A value.\n"
+        if tier == "admin"
+        else "LIQUIDATION TARGET: Company is in Liquidation. Assess transferable IP, brand, customer contracts, or plant/machinery versus an empty shell.\n"
+    )
 
     prompt = (
-        "Analyze this UK insolvency notice and Companies House profile for distressed M&A or asset acquisition potential across ANY UK industry.\n"
+        "Analyze this UK company's Companies House profile and insolvency filing history for distressed M&A or asset acquisition potential across ANY UK industry.\n"
         f"{tier_context}"
-        "Factor in company age (incorporation date), last filed accounts type (full/medium/small vs dormant/micro), and SIC codes.\n\n"
-        f"NOTICE TEXT:\n{notice_text}\n\n"
-        f"COMPANIES HOUSE DATA:\n{json.dumps(ch_data)}"
+        "Use the SIC codes, company age (date_of_creation), last filed accounts type (full/medium/small vs dormant/micro), and insolvency filings to assess commercial value.\n\n"
+        f"COMPANIES HOUSE PROFILE:\n{json.dumps(ch_profile)}\n\n"
+        f"INSOLVENCY FILINGS:\n{json.dumps(filings_summary)}"
     )
 
     last_error = None
@@ -217,19 +199,12 @@ def send_email_briefing(alerts: list[dict]):
     for item in alerts:
         tags = ", ".join(item.get("asset_classes", []))
         tier = item.get("tier", "general")
-
-        if tier == "admin":
-            badge = '<span style="background-color: #7e22ce; color: #ffffff; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; margin-right: 6px;">ADMIN APPOINTMENT</span>'
-            border_color = "#9333ea"
-            draft_label = "Draft EOI to Administrator (Ready to Forward):"
-        elif tier == "petition":
-            badge = '<span style="background-color: #d97706; color: #ffffff; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; margin-right: 6px;">EARLY WARNING: WINDING-UP PETITION</span>'
-            border_color = "#f59e0b"
-            draft_label = "Draft Direct Outreach to Directors (Pre-Hearing):"
-        else:
-            badge = ""
-            border_color = "#e2e8f0"
-            draft_label = "Draft Expression of Interest:"
+        badge = (
+            '<span style="background-color: #7e22ce; color: #ffffff; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; margin-right: 6px;">ADMINISTRATION</span>'
+            if tier == "admin"
+            else ""
+        )
+        border_color = "#9333ea" if tier == "admin" else "#e2e8f0"
 
         card = (
             f'<div style="border: 2px solid {border_color}; border-radius: 8px; padding: 16px; margin-bottom: 20px; font-family: Arial, sans-serif;">'
@@ -238,10 +213,10 @@ def send_email_briefing(alerts: list[dict]):
             f'<p style="margin: 0 0 6px 0; font-size: 13px; color: #2563eb;"><strong>Sector:</strong> {html.escape(item["sector"])} &nbsp;|&nbsp; <strong>Assets:</strong> {html.escape(tags)}</p>'
             f'<p style="margin: 0 0 10px 0; font-size: 12px; color: #475569;"><strong>Status:</strong> {html.escape(item["ch_status"])} &bull; <strong>Inc:</strong> {html.escape(item["incorporated"])} &bull; <strong>Loc:</strong> {html.escape(item["location"])} &bull; <strong>Last Accounts:</strong> {html.escape(item["last_accounts"])}</p>'
             f'<p style="margin: 4px 0;"><strong>Summary:</strong> {html.escape(item["summary"])}</p>'
-            f'<p style="margin: 4px 0;"><strong>IP / Petitioner Details:</strong> {html.escape(item["administrator"])}</p>'
-            f'<p style="margin: 4px 0 12px 0;"><a href="{html.escape(item["link"])}" style="color: #2563eb;">View Official Gazette Notice →</a></p>'
+            f'<p style="margin: 4px 0;"><strong>Administrator / Liquidator:</strong> {html.escape(item["administrator"])}</p>'
+            f'<p style="margin: 4px 0 12px 0;"><a href="{html.escape(item["link"])}" style="color: #2563eb;">View Companies House Filing History →</a></p>'
             '<div style="background-color: #f8fafc; border-left: 4px solid #3b82f6; padding: 12px; white-space: pre-wrap; font-size: 13px; color: #334155;">'
-            f'<strong>{draft_label}</strong><br><br>{html.escape(item["draft_eoi"])}'
+            f'<strong>Draft Expression of Interest (Ready to Forward):</strong><br><br>{html.escape(item["draft_eoi"])}'
             '</div>'
             '</div>'
         )
@@ -250,7 +225,7 @@ def send_email_briefing(alerts: list[dict]):
     html_body = (
         '<div style="max-width: 700px; margin: 0 auto; font-family: Arial, sans-serif; color: #1e293b;">'
         '<h1 style="border-bottom: 2px solid #0f172a; padding-bottom: 8px;">Daily Distressed Asset Briefing</h1>'
-        f'<p style="color: #64748b;">Found {len(alerts)} actionable target(s) across Administrations, Winding-Up Petitions, and General Insolvencies.</p>'
+        f'<p style="color: #64748b;">Found {len(alerts)} actionable target(s) today.</p>'
         f'{"".join(html_cards)}'
         '</div>'
     )
@@ -271,73 +246,46 @@ def send_email_briefing(alerts: list[dict]):
     resp.raise_for_status()
 
 
-def extract_notice_details(entry: dict) -> tuple[str, str, str]:
-    title = entry.get("title", "")
-    content = entry.get("content", "")
-    if isinstance(content, dict):
-        content = content.get("#text", "")
-    summary_text = f"{title}\n{re.sub(r'<[^>]+>', ' ', str(content))}"
-
-    # Extract link
-    link = ""
-    links = entry.get("link", [])
-    if isinstance(links, list):
-        for l in links:
-            if isinstance(l, dict) and l.get("@rel") == "alternate":
-                link = l.get("@href", "")
-                break
-        if not link and links and isinstance(links[0], dict):
-            link = links[0].get("@href", "")
-    elif isinstance(links, dict):
-        link = links.get("@href", "")
-
-    # Extract company number from Gazette JSON field or fallback regex
-    raw_co_num = entry.get("f:company-number") or entry.get("company-number") or ""
-    if isinstance(raw_co_num, dict):
-        raw_co_num = raw_co_num.get("#text", "")
-    if not raw_co_num:
-        match = re.search(r"\b([0-9]{6,8}|[A-Z]{2}[0-9]{6})\b", summary_text)
-        raw_co_num = match.group(1) if match else ""
-
-    return str(raw_co_num), summary_text, link
-
-
 def run():
-    test_mode = os.environ.get("TEST_MODE", "false").lower() == "true"
     seen = set(load_json(STATE_FILE, []))
     dashboard_records = load_json(DASHBOARD_DATA_FILE, [])
-    batch = fetch_all_gazette_notices()
+    batch = fetch_distressed_companies()
     email_alerts = []
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
-    print(f"Total unique notices queued: {len(batch)}. Already seen: {len(seen)}. Test mode: {test_mode}")
+    print(f"Total unique distressed companies queued: {len(batch)}. Already seen: {len(seen)}")
 
+    # Cap at 35 new evaluations per run so workflow completes in ~90 seconds
+    evaluated_count = 0
     for item in batch:
-        entry = item["entry"]
-        notice_id = item["notice_id"]
+        if evaluated_count >= 35:
+            break
+
+        company_number = item["company_number"]
         tier = item["tier"]
+        record_key = f"{company_number}_{tier}"
 
-        if not test_mode and notice_id in seen:
+        if record_key in seen:
             continue
 
-        if not test_mode:
-            seen.add(notice_id)
-
-        raw_co_num, summary_text, link = extract_notice_details(entry)
-        if not raw_co_num:
+        seen.add(record_key)
+        ch_profile, filings = get_company_full_context(company_number)
+        if not ch_profile:
             continue
 
-        company_number = normalize_company_number(raw_co_num)
-        ch_profile = get_company_profile(company_number)
-        company_name = ch_profile.get("company_name") or entry.get("title", "Unknown Entity")
+        company_name = ch_profile.get("company_name", "Unknown Entity")
         ch_meta = format_ch_metadata(ch_profile)
+        filing_date = filings[0].get("date", today_str) if filings else today_str
 
         print(f"Evaluating [{item['feed_label']}] {company_name} ({company_number})...")
-        assessment = evaluate_target(summary_text, ch_profile, tier)
+        assessment = evaluate_target(ch_profile, filings, tier)
+        evaluated_count += 1
+
+        ch_link = f"https://find-and-update.company-information.service.gov.uk/company/{company_number}/filing-history"
 
         record = {
-            "id": notice_id,
-            "date": today_str,
+            "id": record_key,
+            "date": filing_date,
             "tier": tier,
             "priority_rank": item["priority_rank"],
             "is_priority_admin": tier == "admin",
@@ -355,18 +303,16 @@ def run():
             "viable": assessment.is_viable_opportunity,
             "summary": assessment.asset_summary,
             "administrator": assessment.administrator_firm,
-            "link": link or notice_id,
+            "link": ch_link,
             "draft_eoi": assessment.draft_eoi_email,
         }
 
-        dashboard_records = [r for r in dashboard_records if r.get("id") != notice_id]
+        dashboard_records = [r for r in dashboard_records if r.get("id") != record_key]
         dashboard_records.insert(0, record)
 
         threshold = 6 if tier == "admin" else 7
-        if test_mode or (assessment.is_viable_opportunity and assessment.fit_score >= threshold):
+        if assessment.is_viable_opportunity and assessment.fit_score >= threshold:
             email_alerts.append(record)
-            if test_mode:
-                break
 
         time.sleep(1.5)
 
@@ -381,9 +327,7 @@ def run():
     )
     print(f"Total dashboard records saved: {len(dashboard_records)}")
     save_json(DASHBOARD_DATA_FILE, dashboard_records[:500])
-
-    if not test_mode:
-        save_json(STATE_FILE, list(seen)[-5000:])
+    save_json(STATE_FILE, list(seen)[-5000:])
 
 
 if __name__ == "__main__":
