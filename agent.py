@@ -312,8 +312,9 @@ def run():
         }
 
         if test_mode or assessment.is_viable_opportunity:
-            dashboard_records = [r for r in dashboard_records if r.get("id") != notice_id]
-            dashboard_records.insert(0, record)
+# Save ALL evaluated notices to the dashboard so you can filter by score in the UI
+        dashboard_records = [r for r in dashboard_records if r.get("id") != notice_id]
+        dashboard_records.insert(0, record)
 
         # Alert thresholds: Admin >= 6, Winding-Up Petition >= 7, General >= 7
         threshold = 6 if tier == "admin" else 7
@@ -333,6 +334,7 @@ def run():
         key=lambda r: (r.get("date", ""), r.get("priority_rank", 1), r.get("score", 0)),
         reverse=True,
     )
+    print(f"Total dashboard records saved: {len(dashboard_records)}")
     save_json(DASHBOARD_DATA_FILE, dashboard_records[:500])
 
     if not test_mode:
