@@ -21,22 +21,39 @@ STATE_FILE = "state/seen_notices.json"
 DASHBOARD_DATA_FILE = "docs/assets.json"
 MODELS_TO_TRY = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash"]
 
+# Prioritized Gazette Insolvency Feeds
+GAZETTE_FEEDS = [
+    {
+        "name": "Administration Appointment",
+        "url": "https://www.thegazette.co.uk/insolvency/notice/data.feed?categorycode=G405010101&results-page-size=50",
+        "is_priority_admin": True,
+    },
+    {
+        "name": "General Corporate Insolvency",
+        "url": "https://www.thegazette.co.uk/insolvency/notice/data.feed?categorycode=G405010002&results-page-size=50",
+        "is_priority_admin": False,
+    },
+]
+
 client = genai.Client(api_key=GEMINI_API_KEY)
 
 
-# 2. Structured LLM Output Schema (Sector-Agnostic)
+# 2. Structured LLM Output Schema
 class AssetAssessment(BaseModel):
     is_viable_opportunity: bool = Field(
         description="True if the company likely holds transferable commercial value (IP, brand, customer contracts, stock, plant/machinery, property, or going-concern value) rather than an empty shell."
     )
+    deal_type: str = Field(
+        description="Classify as 'Pre-Pack / Going Concern', 'Accelerated M&A', 'IP & Customer Book', 'Tangible Assets / Stock', or 'Liquidation / Shell'."
+    )
     sector: str = Field(
-        description="Clean 2-3 word industry label (e.g., Manufacturing, SaaS & IT, Logistics, Hospitality, Construction, E-Commerce)."
+        description="Clean 2-3 word industry label (e.g., Telecoms & MSP, SaaS & IT, Manufacturing, Logistics, Hospitality, Construction, E-Commerce)."
     )
     asset_classes: list[str] = Field(
         description="List 1-4 likely distressed assets (e.g., Customer Book, Brand & IP, Plant & Machinery, Inventory, Property Lease)."
     )
     fit_score: int = Field(
-        description="Score from 1 to 10 based on commercial/M&A/asset acquisition attractiveness."
+        description="Score from 1 to 10. Boost score by +1 to +2 for active Administration Appointments with transferable customer bases, IP, or trading operations."
     )
     asset_summary: str = Field(
         description="Concise 2-sentence summary of what the business does, the insolvency event, and the key recoverable assets."
@@ -45,7 +62,7 @@ class AssetAssessment(BaseModel):
         description="Name of Insolvency Practitioner firm and contact email/phone if present in the notice."
     )
     draft_eoi_email: str = Field(
-        description="Short, sharp Expression of Interest email requesting the NDA and Information Memorandum."
+        description="Short, urgent Expression of Interest email requesting the NDA and Information Memorandum."
     )
 
 
@@ -62,10 +79,27 @@ def save_json(path: str, data):
         json.dump(data, f, indent=2)
 
 
-def fetch_gazette_notices(page_size: int = 50):
-    # Official Gazette Corporate Insolvency feed expanded to 50 notices per run
-    feed_url = f"https://www.thegazette.co.uk/insolvency/notice/data.feed?categorycode=G405010002&results-page-size={page_size}"
-    return feedparser.parse(feed_url).entries
+def fetch_all_gazette_notices() -> list[dict]:
+    combined = []
+    seen_in_batch = set()
+
+    for feed_cfg in GAZETTE_FEEDS:
+        entries = feedparser.parse(feed_cfg["url"]).entries
+        print(f"Fetched {len(entries)} entries from {feed_cfg['name']} feed.")
+        for entry in entries:
+            notice_id = entry.get("id", entry.get("link"))
+            if notice_id in seen_in_batch:
+                continue
+            seen_in_batch.add(notice_id)
+            combined.append(
+                {
+                    "entry": entry,
+                    "notice_id": notice_id,
+                    "feed_label": feed_cfg["name"],
+                    "is_priority_admin": feed_cfg["is_priority_admin"],
+                }
+            )
+    return combined
 
 
 def normalize_company_number(raw_num: str) -> str:
@@ -101,11 +135,17 @@ def format_ch_metadata(ch_profile: dict) -> dict:
     }
 
 
-def evaluate_target(notice_text: str, ch_data: dict) -> AssetAssessment:
+def evaluate_target(notice_text: str, ch_data: dict, is_priority_admin: bool) -> AssetAssessment:
+    admin_context = (
+        "PRIORITY NOTICE: This is a formal Appointment of Administrators notice. Prioritize going-concern, pre-pack, and accelerated M&A value, and reflect high time-sensitivity in the draft EOI.\n"
+        if is_priority_admin
+        else "STANDARD NOTICE: General corporate insolvency notice (likely liquidation or petition). Check carefully whether trading assets/IP remain or if it is a closed shell.\n"
+    )
+
     prompt = (
         "Analyze this UK insolvency notice and Companies House profile for distressed M&A or asset acquisition potential across ANY UK industry.\n"
-        "Factor in company age (incorporation date), last filed accounts type (e.g., full/medium/small vs dormant/micro), and notice type.\n"
-        "Evaluate whether there are valuable recoverable assets (customer contracts, intellectual property, software, brand equity, plant & machinery, stock, or going-concern operations) versus a dormant/zero-asset shell.\n\n"
+        f"{admin_context}"
+        "Factor in company age (incorporation date), last filed accounts type (full/medium/small vs dormant/micro), and SIC codes.\n\n"
         f"NOTICE TEXT:\n{notice_text}\n\n"
         f"COMPANIES HOUSE DATA:\n{json.dumps(ch_data)}"
     )
@@ -133,125 +173,22 @@ def evaluate_target(notice_text: str, ch_data: dict) -> AssetAssessment:
 
 
 def send_email_briefing(alerts: list[dict]):
+    # Sort email alerts so Administration Appointments appear at the very top, then by highest score
+    alerts.sort(key=lambda x: (x.get("is_priority_admin", False), x.get("score", 0)), reverse=True)
+
     html_cards = []
     for item in alerts:
         tags = ", ".join(item.get("asset_classes", []))
+        admin_badge = (
+            '<span style="background-color: #7e22ce; color: #ffffff; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; margin-right: 6px;">ADMIN APPOINTMENT</span>'
+            if item.get("is_priority_admin")
+            else ""
+        )
+        border_color = "#9333ea" if item.get("is_priority_admin") else "#e2e8f0"
+
         card = (
-            '<div style="border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 20px; font-family: Arial, sans-serif;">'
+            f'<div style="border: 2px solid {border_color}; border-radius: 8px; padding: 16px; margin-bottom: 20px; font-family: Arial, sans-serif;">'
+            f'<div style="margin-bottom: 6px;">{admin_badge}<span style="font-size: 12px; color: #64748b; font-weight: bold;">{html.escape(item.get("deal_type", ""))}</span></div>'
             f'<h2 style="margin: 0 0 6px 0; color: #0f172a;">🚨 {html.escape(item["company_name"])} ({html.escape(item["company_number"])}) — Score: {item["score"]}/10</h2>'
             f'<p style="margin: 0 0 6px 0; font-size: 13px; color: #2563eb;"><strong>Sector:</strong> {html.escape(item["sector"])} &nbsp;|&nbsp; <strong>Assets:</strong> {html.escape(tags)}</p>'
-            f'<p style="margin: 0 0 10px 0; font-size: 12px; color: #475569;"><strong>Status:</strong> {html.escape(item["ch_status"])} &bull; <strong>Inc:</strong> {html.escape(item["incorporated"])} &bull; <strong>Loc:</strong> {html.escape(item["location"])} &bull; <strong>Last Accounts:</strong> {html.escape(item["last_accounts"])}</p>'
-            f'<p style="margin: 4px 0;"><strong>Summary:</strong> {html.escape(item["summary"])}</p>'
-            f'<p style="margin: 4px 0;"><strong>Administrator:</strong> {html.escape(item["administrator"])}</p>'
-            f'<p style="margin: 4px 0 12px 0;"><a href="{html.escape(item["link"])}" style="color: #2563eb;">View Official Gazette Notice →</a></p>'
-            '<div style="background-color: #f8fafc; border-left: 4px solid #3b82f6; padding: 12px; white-space: pre-wrap; font-size: 13px; color: #334155;">'
-            f'<strong>Draft Expression of Interest (Ready to Forward):</strong><br><br>{html.escape(item["draft_eoi"])}'
-            '</div>'
-            '</div>'
-        )
-        html_cards.append(card)
-
-    html_body = (
-        '<div style="max-width: 700px; margin: 0 auto; font-family: Arial, sans-serif; color: #1e293b;">'
-        '<h1 style="border-bottom: 2px solid #0f172a; padding-bottom: 8px;">Daily Distressed Asset Briefing</h1>'
-        f'<p style="color: #64748b;">Found {len(alerts)} high-priority target(s) across all UK sectors today.</p>'
-        f'{"".join(html_cards)}'
-        '</div>'
-    )
-
-    resp = requests.post(
-        "https://api.resend.com/emails",
-        headers={
-            "Authorization": f"Bearer {RESEND_API_KEY}",
-            "Content-Type": "application/json",
-        },
-        json={
-            "from": "onboarding@resend.dev",
-            "to": [ALERT_EMAIL],
-            "subject": f"🚨 Distressed Asset Briefing ({len(alerts)} Target{'s' if len(alerts) > 1 else ''})",
-            "html": html_body,
-        },
-    )
-    resp.raise_for_status()
-
-
-def run():
-    test_mode = os.environ.get("TEST_MODE", "false").lower() == "true"
-    seen = set(load_json(STATE_FILE, []))
-    dashboard_records = load_json(DASHBOARD_DATA_FILE, [])
-    entries = fetch_gazette_notices(page_size=50)
-    email_alerts = []
-    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-
-    print(f"Fetched {len(entries)} notices from The Gazette. Test mode: {test_mode}")
-
-    for entry in entries:
-        notice_id = entry.get("id", entry.get("link"))
-        if not test_mode and notice_id in seen:
-            continue
-
-        if not test_mode:
-            seen.add(notice_id)
-
-        summary_text = f"{entry.get('title', '')}\n{entry.get('summary', '')}"
-
-        # Extract UK Company Number (6-8 digits or 2-letter prefix + 6 digits)
-        match = re.search(r"\b([0-9]{6,8}|[A-Z]{2}[0-9]{6})\b", summary_text)
-        if not match:
-            continue
-
-        company_number = normalize_company_number(match.group(1))
-        ch_profile = get_company_profile(company_number)
-        company_name = ch_profile.get("company_name", "Unknown Entity")
-        ch_meta = format_ch_metadata(ch_profile)
-
-        print(f"Evaluating {company_name} ({company_number})...")
-        assessment = evaluate_target(summary_text, ch_profile)
-
-        record = {
-            "id": notice_id,
-            "date": today_str,
-            "company_name": company_name,
-            "company_number": company_number,
-            "ch_status": ch_meta["status"],
-            "incorporated": ch_meta["incorporated"],
-            "location": ch_meta["location"],
-            "last_accounts": ch_meta["last_accounts"],
-            "sector": assessment.sector,
-            "asset_classes": assessment.asset_classes,
-            "score": assessment.fit_score,
-            "viable": assessment.is_viable_opportunity,
-            "summary": assessment.asset_summary,
-            "administrator": assessment.administrator_firm,
-            "link": entry.get("link", ""),
-            "draft_eoi": assessment.draft_eoi_email,
-        }
-
-        # Add to dashboard feed if viable (or in test mode)
-        if test_mode or assessment.is_viable_opportunity:
-            dashboard_records = [r for r in dashboard_records if r.get("id") != notice_id]
-            dashboard_records.insert(0, record)
-
-        # Send email alert for top-scoring deals (or force 1 in test mode)
-        if test_mode or (assessment.is_viable_opportunity and assessment.fit_score >= 7):
-            email_alerts.append(record)
-            if test_mode:
-                break
-
-        # Brief pause to stay well inside free-tier RPM limits across 50 notices
-        time.sleep(1.5)
-
-    if email_alerts:
-        print(f"Sending email briefing for {len(email_alerts)} target(s)...")
-        send_email_briefing(email_alerts)
-        print("Email sent successfully.")
-
-    # Keep the latest 500 assets in the dashboard feed
-    save_json(DASHBOARD_DATA_FILE, dashboard_records[:500])
-
-    if not test_mode:
-        save_json(STATE_FILE, list(seen)[-5000:])
-
-
-if __name__ == "__main__":
-    run()
+            f'<p style="margin: 0
