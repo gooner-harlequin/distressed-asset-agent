@@ -90,9 +90,11 @@ def save_json(path: str, data):
 def fetch_all_gazette_notices() -> list[dict]:
     combined = []
     seen_in_batch = set()
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; DistressedAssetRadar/1.0)"}
 
     for feed_cfg in GAZETTE_FEEDS:
-        entries = feedparser.parse(feed_cfg["url"]).entries
+        resp = requests.get(feed_cfg["url"], headers=headers, timeout=20)
+        entries = feedparser.parse(resp.content).entries
         print(f"Fetched {len(entries)} entries from {feed_cfg['name']} feed.")
         for entry in entries:
             notice_id = entry.get("id", entry.get("link"))
