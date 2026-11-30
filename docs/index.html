@@ -12,7 +12,7 @@
     <div class="flex flex-col md:flex-row md:items-center md:justify-between border-b border-slate-800 pb-6 mb-6 gap-4">
       <div>
         <h1 class="text-2xl md:text-3xl font-bold tracking-tight text-white">UK Distressed Asset Radar</h1>
-        <p class="text-slate-400 text-sm mt-1">Prioritizing Administration Appointments &amp; Going-Concern Sales via The Gazette &amp; Companies House</p>
+        <p class="text-slate-400 text-sm mt-1">Administrations, Early-Warning Winding-Up Petitions &amp; Corporate Insolvencies</p>
       </div>
       <div class="flex flex-wrap gap-3 text-sm">
         <div class="bg-slate-900 border border-slate-800 rounded-lg px-4 py-2">
@@ -20,8 +20,12 @@
           <span id="stat-total" class="font-bold text-white ml-1">0</span>
         </div>
         <div class="bg-purple-950/40 border border-purple-700/50 rounded-lg px-4 py-2">
-          <span class="text-purple-300">Admin Appointments:</span>
+          <span class="text-purple-300">Administrations:</span>
           <span id="stat-admin" class="font-bold text-purple-200 ml-1">0</span>
+        </div>
+        <div class="bg-amber-950/40 border border-amber-700/50 rounded-lg px-4 py-2">
+          <span class="text-amber-300">Winding-Up Petitions:</span>
+          <span id="stat-petition" class="font-bold text-amber-200 ml-1">0</span>
         </div>
         <div class="bg-slate-900 border border-slate-800 rounded-lg px-4 py-2">
           <span class="text-slate-400">High Priority (7+):</span>
@@ -37,7 +41,8 @@
       <select id="notice-filter"
         class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-purple-500">
         <option value="">All Notice Types</option>
-        <option value="admin">Admin Appointments Only</option>
+        <option value="admin">Administrations Only</option>
+        <option value="petition">Winding-Up Petitions Only</option>
         <option value="general">General Insolvencies Only</option>
       </select>
       <select id="sector-filter"
@@ -64,11 +69,11 @@
     </div>
   </div>
 
-  <!-- EOI Modal -->
+  <!-- EOI / Outreach Modal -->
   <div id="eoi-modal" class="hidden fixed inset-0 bg-black/75 flex items-center justify-center p-4 z-50">
     <div class="bg-slate-900 border border-slate-700 rounded-xl max-w-xl w-full p-6 shadow-2xl">
       <div class="flex justify-between items-center mb-3">
-        <h3 id="modal-title" class="font-bold text-lg text-white">Draft Expression of Interest</h3>
+        <h3 id="modal-title" class="font-bold text-lg text-white">Draft Outreach</h3>
         <button onclick="closeModal()" class="text-slate-400 hover:text-white text-xl">&times;</button>
       </div>
       <textarea id="modal-body" rows="10"
@@ -106,6 +111,11 @@
       });
     }
 
+    function getTier(item) {
+      if (item.tier) return item.tier;
+      return item.is_priority_admin ? 'admin' : 'general';
+    }
+
     function scoreBadge(score) {
       if (score >= 8) return 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30';
       if (score >= 6) return 'bg-amber-500/15 text-amber-400 border-amber-500/30';
@@ -116,6 +126,7 @@
       const s = (status || '').toLowerCase();
       if (s.includes('administration')) return 'bg-purple-500/15 text-purple-300 border-purple-500/30';
       if (s.includes('liquidation')) return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+      if (s === 'active') return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
       return 'bg-sky-500/15 text-sky-300 border-sky-500/30';
     }
 
@@ -127,12 +138,13 @@
       const minScore = parseInt(document.getElementById('score-filter').value, 10);
 
       document.getElementById('stat-total').textContent = allAssets.length;
-      document.getElementById('stat-admin').textContent = allAssets.filter(a => a.is_priority_admin).length;
+      document.getElementById('stat-admin').textContent = allAssets.filter(a => getTier(a) === 'admin').length;
+      document.getElementById('stat-petition').textContent = allAssets.filter(a => getTier(a) === 'petition').length;
       document.getElementById('stat-high').textContent = allAssets.filter(a => a.score >= 7).length;
 
       const filtered = allAssets.filter(a => {
-        if (noticeType === 'admin' && !a.is_priority_admin) return false;
-        if (noticeType === 'general' && a.is_priority_admin) return false;
+        const tier = getTier(a);
+        if (noticeType && tier !== noticeType) return false;
         if (sector && a.sector !== sector) return false;
         if (status && a.ch_status !== status) return false;
         if (a.score < minScore) return false;
@@ -154,32 +166,41 @@
       empty.classList.add('hidden');
 
       filtered.forEach((item, idx) => {
+        const tier = getTier(item);
         const tags = (item.asset_classes || [])
           .map(t => `<span class="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded">${escapeHtml(t)}</span>`)
           .join('');
 
-        const adminBanner = item.is_priority_admin
-          ? `<div class="flex items-center justify-between bg-purple-950/50 border-b border-purple-800/60 -mx-5 -mt-5 px-5 py-2 rounded-t-xl mb-3">
+        let topBanner = '';
+        let cardBorder = 'border-slate-800 hover:border-slate-700';
+        let buttonLabel = 'Draft EOI';
+
+        if (tier === 'admin') {
+          topBanner = `<div class="flex items-center justify-between bg-purple-950/50 border-b border-purple-800/60 -mx-5 -mt-5 px-5 py-2 rounded-t-xl mb-3">
                <span class="text-[11px] font-bold tracking-wider uppercase text-purple-300">⚡ Priority: Administration Appointment</span>
                <span class="text-[11px] text-purple-200 font-medium">${escapeHtml(item.deal_type || 'Going Concern')}</span>
-             </div>`
-          : '';
-
-        const cardBorder = item.is_priority_admin
-          ? 'border-purple-700/60 hover:border-purple-500'
-          : 'border-slate-800 hover:border-slate-700';
+             </div>`;
+          cardBorder = 'border-purple-700/60 hover:border-purple-500';
+        } else if (tier === 'petition') {
+          topBanner = `<div class="flex items-center justify-between bg-amber-950/50 border-b border-amber-800/60 -mx-5 -mt-5 px-5 py-2 rounded-t-xl mb-3">
+               <span class="text-[11px] font-bold tracking-wider uppercase text-amber-300">⏳ Early Warning: Winding-Up Petition</span>
+               <span class="text-[11px] text-amber-200 font-medium">${escapeHtml(item.deal_type || 'Pre-Hearing Rescue')}</span>
+             </div>`;
+          cardBorder = 'border-amber-700/60 hover:border-amber-500';
+          buttonLabel = 'Draft Director Note';
+        }
 
         const card = document.createElement('div');
         card.className = `bg-slate-900 border ${cardBorder} rounded-xl p-5 flex flex-col justify-between transition`;
         card.innerHTML = `
           <div>
-            ${adminBanner}
+            ${topBanner}
             <div class="flex justify-between items-start gap-3 mb-2">
               <div>
                 <div class="flex items-center gap-2 flex-wrap">
                   <span class="text-xs font-medium text-blue-400 uppercase tracking-wider">${escapeHtml(item.sector || 'General')}</span>
                   <span class="text-[11px] font-medium px-2 py-0.5 rounded border ${statusBadge(item.ch_status)}">${escapeHtml(item.ch_status || 'Unknown')}</span>
-                  ${!item.is_priority_admin && item.deal_type ? `<span class="text-[11px] text-slate-400">&bull; ${escapeHtml(item.deal_type)}</span>` : ''}
+                  ${tier === 'general' && item.deal_type ? `<span class="text-[11px] text-slate-400">&bull; ${escapeHtml(item.deal_type)}</span>` : ''}
                 </div>
                 <h2 class="text-lg font-bold text-white leading-snug mt-1">${escapeHtml(item.company_name)}</h2>
                 <p class="text-xs text-slate-500">Co. #${escapeHtml(item.company_number)} &bull; Notice ${escapeHtml(item.date)}</p>
@@ -207,12 +228,12 @@
 
             <div class="flex flex-wrap gap-1.5 mb-3">${tags}</div>
             <p class="text-sm text-slate-300 leading-relaxed mb-3">${escapeHtml(item.summary)}</p>
-            <p class="text-xs text-slate-400"><strong class="text-slate-300">Administrator:</strong> ${escapeHtml(item.administrator || 'See notice')}</p>
+            <p class="text-xs text-slate-400"><strong class="text-slate-300">${tier === 'petition' ? 'Petitioner / Court:' : 'Administrator:'}</strong> ${escapeHtml(item.administrator || 'See notice')}</p>
           </div>
           <div class="flex items-center justify-between border-t border-slate-800 pt-3 mt-4 text-xs">
             <a href="${escapeHtml(item.link)}" target="_blank" rel="noopener" class="text-blue-400 hover:underline">Gazette Notice &rarr;</a>
             <a href="https://find-and-update.company-information.service.gov.uk/company/${encodeURIComponent(item.company_number)}" target="_blank" rel="noopener" class="text-slate-400 hover:text-white">Companies House &rarr;</a>
-            <button onclick="openModal(${idx})" class="bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30 px-3 py-1.5 rounded-lg font-medium">Draft EOI</button>
+            <button onclick="openModal(${idx})" class="bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30 px-3 py-1.5 rounded-lg font-medium">${buttonLabel}</button>
           </div>
         `;
         card.dataset.eoi = item.draft_eoi || '';
@@ -227,7 +248,7 @@
 
     function openModal(idx) {
       const cards = document.getElementById('cards-container').children;
-      document.getElementById('modal-title').textContent = 'Draft EOI — ' + cards[idx].dataset.name;
+      document.getElementById('modal-title').textContent = 'Draft Outreach — ' + cards[idx].dataset.name;
       document.getElementById('modal-body').value = cards[idx].dataset.eoi;
       document.getElementById('eoi-modal').classList.remove('hidden');
     }
