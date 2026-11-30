@@ -12,12 +12,16 @@
     <div class="flex flex-col md:flex-row md:items-center md:justify-between border-b border-slate-800 pb-6 mb-6 gap-4">
       <div>
         <h1 class="text-2xl md:text-3xl font-bold tracking-tight text-white">UK Distressed Asset Radar</h1>
-        <p class="text-slate-400 text-sm mt-1">Automated daily intelligence from The Gazette &amp; Companies House</p>
+        <p class="text-slate-400 text-sm mt-1">Prioritizing Administration Appointments &amp; Going-Concern Sales via The Gazette &amp; Companies House</p>
       </div>
-      <div class="flex gap-3 text-sm">
+      <div class="flex flex-wrap gap-3 text-sm">
         <div class="bg-slate-900 border border-slate-800 rounded-lg px-4 py-2">
-          <span class="text-slate-400">Tracked Assets:</span>
+          <span class="text-slate-400">Tracked:</span>
           <span id="stat-total" class="font-bold text-white ml-1">0</span>
+        </div>
+        <div class="bg-purple-950/40 border border-purple-700/50 rounded-lg px-4 py-2">
+          <span class="text-purple-300">Admin Appointments:</span>
+          <span id="stat-admin" class="font-bold text-purple-200 ml-1">0</span>
         </div>
         <div class="bg-slate-900 border border-slate-800 rounded-lg px-4 py-2">
           <span class="text-slate-400">High Priority (7+):</span>
@@ -27,16 +31,27 @@
     </div>
 
     <!-- Filters -->
-    <div class="grid grid-cols-1 md:grid-cols-4 gap-3 mb-6">
-      <input id="search-input" type="text" placeholder="Search company, asset, or administrator..."
+    <div class="grid grid-cols-1 md:grid-cols-6 gap-3 mb-6">
+      <input id="search-input" type="text" placeholder="Search company, location, asset, or IP..."
         class="md:col-span-2 bg-slate-900 border border-slate-800 rounded-lg px-4 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500" />
+      <select id="notice-filter"
+        class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-purple-500">
+        <option value="">All Notice Types</option>
+        <option value="admin">Admin Appointments Only</option>
+        <option value="general">General Insolvencies Only</option>
+      </select>
       <select id="sector-filter"
         class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
         <option value="">All Sectors</option>
       </select>
+      <select id="status-filter"
+        class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
+        <option value="">All CH Statuses</option>
+      </select>
       <select id="score-filter"
         class="bg-slate-900 border border-slate-800 rounded-lg px-3 py-2.5 text-sm text-white focus:outline-none focus:border-blue-500">
         <option value="0">All Scores (1–10)</option>
+        <option value="6">Actionable (6+)</option>
         <option value="7">High Priority (7+)</option>
         <option value="8">Top Tier (8+)</option>
       </select>
@@ -75,17 +90,18 @@
       } catch (e) {
         allAssets = [];
       }
-      populateSectors();
+      populateSelect('sector-filter', allAssets.map(a => a.sector));
+      populateSelect('status-filter', allAssets.map(a => a.ch_status));
       render();
     }
 
-    function populateSectors() {
-      const select = document.getElementById('sector-filter');
-      const sectors = [...new Set(allAssets.map(a => a.sector).filter(Boolean))].sort();
-      sectors.forEach(sec => {
+    function populateSelect(id, values) {
+      const select = document.getElementById(id);
+      const unique = [...new Set(values.filter(Boolean))].sort();
+      unique.forEach(val => {
         const opt = document.createElement('option');
-        opt.value = sec;
-        opt.textContent = sec;
+        opt.value = val;
+        opt.textContent = val;
         select.appendChild(opt);
       });
     }
@@ -96,19 +112,32 @@
       return 'bg-slate-800 text-slate-400 border-slate-700';
     }
 
+    function statusBadge(status) {
+      const s = (status || '').toLowerCase();
+      if (s.includes('administration')) return 'bg-purple-500/15 text-purple-300 border-purple-500/30';
+      if (s.includes('liquidation')) return 'bg-rose-500/15 text-rose-300 border-rose-500/30';
+      return 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+    }
+
     function render() {
       const query = document.getElementById('search-input').value.toLowerCase();
+      const noticeType = document.getElementById('notice-filter').value;
       const sector = document.getElementById('sector-filter').value;
+      const status = document.getElementById('status-filter').value;
       const minScore = parseInt(document.getElementById('score-filter').value, 10);
 
       document.getElementById('stat-total').textContent = allAssets.length;
+      document.getElementById('stat-admin').textContent = allAssets.filter(a => a.is_priority_admin).length;
       document.getElementById('stat-high').textContent = allAssets.filter(a => a.score >= 7).length;
 
       const filtered = allAssets.filter(a => {
+        if (noticeType === 'admin' && !a.is_priority_admin) return false;
+        if (noticeType === 'general' && a.is_priority_admin) return false;
         if (sector && a.sector !== sector) return false;
+        if (status && a.ch_status !== status) return false;
         if (a.score < minScore) return false;
         if (query) {
-          const hay = `${a.company_name} ${a.company_number} ${a.sector} ${a.summary} ${a.administrator} ${(a.asset_classes || []).join(' ')}`.toLowerCase();
+          const hay = `${a.company_name} ${a.company_number} ${a.sector} ${a.deal_type || ''} ${a.location} ${a.ch_status} ${a.summary} ${a.administrator} ${(a.asset_classes || []).join(' ')}`.toLowerCase();
           if (!hay.includes(query)) return false;
         }
         return true;
@@ -129,21 +158,54 @@
           .map(t => `<span class="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded">${escapeHtml(t)}</span>`)
           .join('');
 
+        const adminBanner = item.is_priority_admin
+          ? `<div class="flex items-center justify-between bg-purple-950/50 border-b border-purple-800/60 -mx-5 -mt-5 px-5 py-2 rounded-t-xl mb-3">
+               <span class="text-[11px] font-bold tracking-wider uppercase text-purple-300">⚡ Priority: Administration Appointment</span>
+               <span class="text-[11px] text-purple-200 font-medium">${escapeHtml(item.deal_type || 'Going Concern')}</span>
+             </div>`
+          : '';
+
+        const cardBorder = item.is_priority_admin
+          ? 'border-purple-700/60 hover:border-purple-500'
+          : 'border-slate-800 hover:border-slate-700';
+
         const card = document.createElement('div');
-        card.className = 'bg-slate-900 border border-slate-800 rounded-xl p-5 flex flex-col justify-between hover:border-slate-700 transition';
+        card.className = `bg-slate-900 border ${cardBorder} rounded-xl p-5 flex flex-col justify-between transition`;
         card.innerHTML = `
           <div>
+            ${adminBanner}
             <div class="flex justify-between items-start gap-3 mb-2">
               <div>
-                <span class="text-xs font-medium text-blue-400 uppercase tracking-wider">${escapeHtml(item.sector || 'General')}</span>
-                <h2 class="text-lg font-bold text-white leading-snug mt-0.5">${escapeHtml(item.company_name)}</h2>
-                <p class="text-xs text-slate-500">Co. #${escapeHtml(item.company_number)} &bull; Listed ${escapeHtml(item.date)}</p>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="text-xs font-medium text-blue-400 uppercase tracking-wider">${escapeHtml(item.sector || 'General')}</span>
+                  <span class="text-[11px] font-medium px-2 py-0.5 rounded border ${statusBadge(item.ch_status)}">${escapeHtml(item.ch_status || 'Unknown')}</span>
+                  ${!item.is_priority_admin && item.deal_type ? `<span class="text-[11px] text-slate-400">&bull; ${escapeHtml(item.deal_type)}</span>` : ''}
+                </div>
+                <h2 class="text-lg font-bold text-white leading-snug mt-1">${escapeHtml(item.company_name)}</h2>
+                <p class="text-xs text-slate-500">Co. #${escapeHtml(item.company_number)} &bull; Notice ${escapeHtml(item.date)}</p>
               </div>
               <span class="shrink-0 text-xs font-bold px-2.5 py-1 rounded-full border ${scoreBadge(item.score)}">
                 Score ${item.score}/10
               </span>
             </div>
-            <div class="flex flex-wrap gap-1.5 my-3">${tags}</div>
+
+            <!-- Companies House Metadata Strip -->
+            <div class="grid grid-cols-3 gap-2 bg-slate-950/70 border border-slate-800/80 rounded-lg px-3 py-2 my-3 text-xs">
+              <div>
+                <span class="text-slate-500 block text-[10px] uppercase">Incorporated</span>
+                <span class="text-slate-200 font-medium">${escapeHtml(item.incorporated || 'Unknown')}</span>
+              </div>
+              <div>
+                <span class="text-slate-500 block text-[10px] uppercase">Location</span>
+                <span class="text-slate-200 font-medium truncate block">${escapeHtml(item.location || 'UK')}</span>
+              </div>
+              <div>
+                <span class="text-slate-500 block text-[10px] uppercase">Last Accounts</span>
+                <span class="text-slate-200 font-medium truncate block" title="${escapeHtml(item.last_accounts || '')}">${escapeHtml(item.last_accounts || 'None')}</span>
+              </div>
+            </div>
+
+            <div class="flex flex-wrap gap-1.5 mb-3">${tags}</div>
             <p class="text-sm text-slate-300 leading-relaxed mb-3">${escapeHtml(item.summary)}</p>
             <p class="text-xs text-slate-400"><strong class="text-slate-300">Administrator:</strong> ${escapeHtml(item.administrator || 'See notice')}</p>
           </div>
@@ -183,7 +245,9 @@
     }
 
     document.getElementById('search-input').addEventListener('input', render);
+    document.getElementById('notice-filter').addEventListener('change', render);
     document.getElementById('sector-filter').addEventListener('change', render);
+    document.getElementById('status-filter').addEventListener('change', render);
     document.getElementById('score-filter').addEventListener('change', render);
     loadAssets();
   </script>
