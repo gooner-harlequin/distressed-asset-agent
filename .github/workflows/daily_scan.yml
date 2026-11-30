@@ -2,7 +2,7 @@ name: Daily Distressed Asset Scan
 
 on:
   schedule:
-    - cron: '30 7 * * 1-5'   # Runs Monday to Friday at 07:30 UTC
+    - cron: '30 7 * * 1-5'
   workflow_dispatch:
     inputs:
       test_mode:
@@ -38,7 +38,7 @@ jobs:
           TEST_MODE: ${{ inputs.test_mode || 'false' }}
         run: python agent.py
 
-     - name: Commit updated state and dashboard data
+      - name: Commit updated state and dashboard data
         run: |
           git config --local user.email "github-actions[bot]@users.noreply.github.com"
           git config --local user.name "github-actions[bot]"
