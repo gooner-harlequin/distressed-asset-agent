@@ -1174,6 +1174,32 @@
     "draft_eoi": "Subject: Expression of Interest - High Street Investments Limited (NI025976)\n\nDear Sirs,\n\nWe are interested in reviewing potential asset acquisition opportunities regarding High Street Investments Limited (NI025976). Please provide an NDA and Information Memorandum if any transferable assets or claims remain available.\n\nKind regards,\n[Your Name]\n[Your Company]"
   },
   {
+    "id": "03116139_admin",
+    "date": "2009-04-24",
+    "tier": "admin",
+    "priority_rank": 3,
+    "is_priority_admin": true,
+    "feed_label": "Administration",
+    "deal_type": "Liquidation / Shell",
+    "company_name": "RAYMOND BUSHELL LIMITED",
+    "company_number": "03116139",
+    "ch_status": "Administration",
+    "incorporated": "1995-10-20",
+    "location": "London",
+    "last_accounts": "2007-03-31 (full)",
+    "sector": "Real Estate Services",
+    "asset_classes": [
+      "Customer Book",
+      "Brand & IP"
+    ],
+    "score": 1,
+    "viable": false,
+    "summary": "Raymond Bushell Limited was a long-established real estate agency (SIC 7031) incorporated in 1995 that entered administration in 2008. Given the extended historical timeframe and liquidation markers, the operational assets and going-concern value have long since been exhausted or realized.",
+    "administrator": "Shipleys LLP",
+    "link": "https://find-and-update.company-information.service.gov.uk/company/03116139/filing-history",
+    "draft_eoi": "Subject: Expression of Interest - Raymond Bushell Limited (In Administration) - 03116139\n\nDear Shipleys LLP Team,\n\nWe are writing to register our urgent interest in acquiring any residual assets, intellectual property, or historic client files associated with Raymond Bushell Limited (03116139).\n\nPlease provide your standard Non-Disclosure Agreement (NDA) and an update on whether any realizable assets remain available for sale.\n\nYours sincerely,\nAcquisitions Team"
+  },
+  {
     "id": "02902489_admin",
     "date": "2007-11-02",
     "tier": "admin",
