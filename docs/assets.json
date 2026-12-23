@@ -1892,6 +1892,32 @@
     "draft_eoi": "To the Liquidator, regarding Ulster Maple Leaf Travel Limited (NI024402): We are enquiring whether any residual intellectual property or unliquidated assets remain available for acquisition, or if liquidation matters are fully concluded. Please advise if an NDA is required to discuss."
   },
   {
+    "id": "03131745_admin",
+    "date": "1998-10-28",
+    "tier": "admin",
+    "priority_rank": 3,
+    "is_priority_admin": true,
+    "feed_label": "Administration",
+    "deal_type": "Liquidation / Shell",
+    "company_name": "MCCARTHY CONTRACTORS LIMITED",
+    "company_number": "03131745",
+    "ch_status": "Administration",
+    "incorporated": "1995-11-28",
+    "location": "Cardiff",
+    "last_accounts": "1996-11-30 (small)",
+    "sector": "Construction Services",
+    "asset_classes": [
+      "Plant & Machinery",
+      "Customer Contracts"
+    ],
+    "score": 1,
+    "viable": false,
+    "summary": "MCCARTHY CONTRACTORS LIMITED entered administration in July 1998 with historical small business accounts last filed for 1996. Given the filing history dates back over two decades and indicates historical insolvency proceedings, there are no modern recoverable assets or ongoing commercial operations.",
+    "administrator": "Pannell Kerr Forster",
+    "link": "https://find-and-update.company-information.service.gov.uk/company/03131745/filing-history",
+    "draft_eoi": "Subject: Expression of Interest - McCarthy Contractors Limited (In Administration)\n\nDear Administrator,\n\nI am writing to express our interest in acquiring any remaining assets or IP associated with McCarthy Contractors Limited (03131745).\n\nPlease provide an update on the status of this estate and send over a Non-Disclosure Agreement (NDA) and Information Memorandum if viable assets remain available for sale.\n\nBest regards,\n[Your Name]"
+  },
+  {
     "id": "NI024357_general",
     "date": "1998-02-09",
     "tier": "general",
