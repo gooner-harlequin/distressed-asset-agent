@@ -432,6 +432,34 @@
     "draft_eoi": "Subject: Urgent Expression of Interest - Exeter Number 1 Limited (In Administration)\n\nDear Administrator,\n\nI am writing to formally register our interest in acquiring the business, assets, or property portfolio of Exeter Number 1 Limited (Company Number: 10284380).\n\nPlease provide a Non-Disclosure Agreement (NDA) and the Information Memorandum (IM) at your earliest convenience so we can evaluate this opportunity.\n\nKind regards,\n[Your Name]"
   },
   {
+    "id": "03177988_admin",
+    "date": "2026-10-22",
+    "tier": "admin",
+    "priority_rank": 3,
+    "is_priority_admin": true,
+    "feed_label": "Administration",
+    "deal_type": "Accelerated M&A",
+    "company_name": "LYMINGTON BOAT MAKERS LTD",
+    "company_number": "03177988",
+    "ch_status": "Administration",
+    "incorporated": "1996-03-26",
+    "location": "Fareham",
+    "last_accounts": "2022-06-30 (total exemption full)",
+    "sector": "Marine Manufacturing",
+    "asset_classes": [
+      "Brand & IP",
+      "Plant & Machinery",
+      "Inventory",
+      "Customer Book"
+    ],
+    "score": 8,
+    "viable": true,
+    "summary": "Lymington Boat Makers Ltd (formerly trading as the well-established brand Scorpion Ribs Limited) is an established boat building enterprise incorporated in 1996. The company entered formal administration and possesses strong underlying intellectual property, brand heritage, manufacturing equipment, and customer contracts.",
+    "administrator": "FRP Advisory (via registered office at 1580 Parkway, Solent Business Park, Fareham)",
+    "link": "https://find-and-update.company-information.service.gov.uk/company/03177988/filing-history",
+    "draft_eoi": "Subject: Urgent EOI / Acquisition Interest - Lymington Boat Makers Ltd (formerly Scorpion Ribs Limited) - in Administration\n\nDear Administrator,\n\nWe write to formally express our strong interest in acquiring the business, brand IP, and assets of Lymington Boat Makers Ltd (formerly Scorpion Ribs Limited).\n\nPlease provide a Non-Disclosure Agreement (NDA) and the Information Memorandum at your earliest convenience so we can evaluate this opportunity and submit a proposal.\n\nKind regards,\n[Your Name]\n[Company/Fund Name]"
+  },
+  {
     "id": "11109228_admin",
     "date": "2026-10-19",
     "tier": "admin",
@@ -1396,6 +1424,31 @@
     "administrator": "Official Receiver / Court Appointed Liquidator (Northern Ireland)",
     "link": "https://find-and-update.company-information.service.gov.uk/company/NI032990/filing-history",
     "draft_eoi": "Subject: Expression of Interest - Madoc Agencies Limited (NI032990)\n\nDear Liquidator,\n\nI am writing to inquire about Madoc Agencies Limited (NI032990), currently in court liquidation. We would like to understand if there are any residual assets, intellectual property, or historic records remaining for realization.\n\nPlease let us know if an NDA or Information Memorandum is available.\n\nKind regards,\n\n[Your Name]"
+  },
+  {
+    "id": "03172500_admin",
+    "date": "2003-10-17",
+    "tier": "admin",
+    "priority_rank": 3,
+    "is_priority_admin": true,
+    "feed_label": "Administration",
+    "deal_type": "Liquidation / Shell",
+    "company_name": "RIVER BAR (DERBY) LIMITED",
+    "company_number": "03172500",
+    "ch_status": "Administration",
+    "incorporated": "1996-03-14",
+    "location": "Dudley",
+    "last_accounts": "2005-03-31 (dormant)",
+    "sector": "Hospitality & Bars",
+    "asset_classes": [
+      "Brand & IP"
+    ],
+    "score": 1,
+    "viable": false,
+    "summary": "RIVER BAR (DERBY) LIMITED is a hospitality business incorporated in 1996 that has filed dormant accounts since 2005 and has overdue filings dating back to 2007. Given its dormant accounting status, extended period of inactivity, and historical CVA filings, it represents a shell entity with no significant recoverable assets or commercial viability.",
+    "administrator": "Not specified in available filing data",
+    "link": "https://find-and-update.company-information.service.gov.uk/company/03172500/filing-history",
+    "draft_eoi": "Subject: Urgent EOI - RIVER BAR (DERBY) LIMITED (In Administration) - Company Number 03172500\n\nDear Administrator,\n\nWe are writing to register our formal Expression of Interest in acquiring the business, assets, or IP of RIVER BAR (DERBY) LIMITED (Company Number 03172500).\n\nPlease provide the Non-Disclosure Agreement (NDA) and Information Memorandum at your earliest convenience so we can review the opportunity.\n\nKind regards,\n[Your Name]\n[Your Title]\n[Your Company]"
   },
   {
     "id": "NI036297_general",
